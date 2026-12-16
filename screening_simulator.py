@@ -82,7 +82,37 @@ def format_pooled_line(strata, label):
     )
 
 st.set_page_config(page_title="Screening equity simulator", page_icon="📊", layout="wide")
-st.title("Screening Equity Simulator")
+st.markdown(
+        """
+        <style>
+        .stApp { background: linear-gradient(180deg, #f3f7fb 0%, #ffffff 360px); }
+        .block-container { max-width: 1220px; padding-top: 2rem; padding-bottom: 3rem; }
+        h1, h2, h3 { color: #12243a; letter-spacing: -0.025em; }
+        [data-testid="stMetric"] {
+                background: #ffffff; border: 1px solid #dce6f0; border-radius: 16px;
+                padding: 18px 20px; box-shadow: 0 5px 18px rgba(27, 55, 87, 0.06);
+        }
+        [data-testid="stMetricLabel"] { color: #53677d; }
+        [data-testid="stMetricValue"] { color: #15395b; }
+        .stTabs [data-baseweb="tab-list"] { gap: 8px; border-bottom: 1px solid #dce6f0; }
+        .stTabs [data-baseweb="tab"] { border-radius: 10px 10px 0 0; padding: 10px 16px; }
+        .stDownloadButton button { border-radius: 10px; font-weight: 600; }
+        [data-testid="stDataFrame"] { border: 1px solid #e1e9f1; border-radius: 12px; overflow: hidden; }
+        </style>
+        <div style="background:linear-gradient(115deg,#102b46,#176b78);padding:30px 34px;
+                                border-radius:20px;margin:0 0 22px;color:white;">
+            <div style="font-size:12px;letter-spacing:.16em;text-transform:uppercase;
+                                    color:#a9e3df;font-weight:700;">Interactive teaching tool · synthetic data</div>
+            <div style="font-size:38px;line-height:1.15;font-weight:750;margin-top:8px;">
+                Screening equity simulator
+            </div>
+            <div style="font-size:16px;color:#e3eff4;margin-top:9px;">
+                Explore how assumed factors shape simulated late-stage outcomes.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+)
 st.warning(
     "SIMULATED teaching data only (N = 1,200). These are not real patients. "
     "All probabilities are assumptions. White British and Black British groups "
@@ -106,6 +136,14 @@ with overview:
         .reset_index()
     )
     st.dataframe(ethnicity_summary, hide_index=True, use_container_width=True)
+    quintile_chart = (
+        df.groupby(["IMD_Quintile", "Ethnicity"])["Late_Stage"]
+        .mean()
+        .unstack("Ethnicity")
+    )
+    quintile_chart.index = [f"Q{quintile}" for quintile in quintile_chart.index]
+    st.subheader("Compare simulated outcome proportions")
+    st.bar_chart(quintile_chart, y_label="Proportion late-stage", x_label="IMD quintile")
     st.caption("Proportions and comparisons are based on simulated observations and should not be interpreted as clinical evidence.")
 
 with analyses:
@@ -198,3 +236,4 @@ with report_tab:
         .to_string()
     )
     st.text("\n".join(report_lines))
+
