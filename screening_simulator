@@ -1,6 +1,7 @@
 """SIMULATED data for teaching (N = 1,200). Not real patients. All probabilities are assumptions.
 Black British and White British are sampled 600:600 on purpose; this is NOT the population ratio."""
 import numpy as np, pandas as pd
+import streamlit as st
 from scipy.stats import chi2
 
 rng = np.random.default_rng(2026)
@@ -26,9 +27,6 @@ for eth in ["White_British", "Black_British"]:
 df = pd.DataFrame(rows, columns=["Age_Group","IMD_Quintile","Ethnicity","Black_Subgroup","Screening_Status","Late_Stage"])
 df = df.sample(frac=1, random_state=2026).reset_index(drop=True)
 df.insert(0, "ID", [f"SIM{i:04d}" for i in range(1, len(df)+1)])
-df.to_csv("section3_interaction_all_SIMULATED.csv", index=False)
-for eth in p_q1:
-    df[df.Ethnicity==eth].to_csv(f"section3_interaction_{eth.lower()}_SIMULATED.csv", index=False)
 
 Z = 1.959964
 def cells(d):
@@ -41,7 +39,15 @@ def stats(a,b,c,d):
     return rr, rr*np.exp(-Z*se), rr*np.exp(Z*se), se
 def show(label, d):
     a,b,c,dd = cells(d); rr,lo,hi,_ = stats(a,b,c,dd)
-    print(f"{label:32s} Q1 {a}/{a+b} ({a/(a+b):.1%})  Q5 {c}/{c+dd} ({c/(c+dd):.1%})  RR {rr:.2f} ({lo:.2f}-{hi:.2f})  OR {a*dd/(b*c):.2f}")
+    return {
+        "Analysis": label,
+        "Q1 late-stage / total": f"{a}/{a+b}",
+        "Q1 rate": a/(a+b),
+        "Q5 late-stage / total": f"{c}/{c+dd}",
+        "Q5 rate": c/(c+dd),
+        "Risk ratio (95% CI)": f"{rr:.2f} ({lo:.2f}–{hi:.2f})",
+        "Odds ratio": a*dd/(b*c),
+    }
 def pooled(strata, label):
     num=den=v=0; logs=[]; w=[]
     for d in strata:
@@ -50,15 +56,145 @@ def pooled(strata, label):
         rr,_,_,se = stats(a,b,c,dd); logs.append(np.log(rr)); w.append(se**-2)
     mh=num/den; se=np.sqrt(v/(num*den)); logs,w=np.array(logs),np.array(w)
     Q=(w*(logs-(w*logs).sum()/w.sum())**2).sum(); k=len(w)-1
-    print(f"{label}: RR_MH {mh:.2f} ({mh*np.exp(-Z*se):.2f}-{mh*np.exp(Z*se):.2f}); Q={Q:.2f}, df={k}, p={chi2.sf(Q,k):.2f}")
+    return {
+        "Analysis": label,
+        "Mantel–Haenszel RR (95% CI)": f"{mh:.2f} ({mh*np.exp(-Z*se):.2f}–{mh*np.exp(Z*se):.2f})",
+        "Heterogeneity Q": f"{Q:.2f}",
+        "df": k,
+        "Heterogeneity p-value": f"{chi2.sf(Q,k):.2f}",
+    }
 
-show("Crude", df)
-E = list(p_q1); A = list(F_AGE)
-for e in E: show(e, df[df.Ethnicity==e])
-for e in E:
-    for a in A: show(f"{e} {a}", df[(df.Ethnicity==e)&(df.Age_Group==a)])
-pooled([df[df.Ethnicity==e] for e in E], "By ethnicity")
-pooled([df[(df.Ethnicity==e)&(df.Age_Group==a)] for e in E for a in A], "By ethnicity x age")
-show("Black African only", df[df.Black_Subgroup=="African"])
-print(df.groupby("Ethnicity").Late_Stage.agg(["sum","count","mean"]))
-print(df.groupby(["Ethnicity","Screening_Status"]).Late_Stage.agg(["sum","count","mean"]))
+def format_subgroup_line(label, d):
+    a, b, c, dd = cells(d)
+    rr, lo, hi, _ = stats(a, b, c, dd)
+    return (
+        f"{label:32s} Q1 {a}/{a+b} ({a/(a+b):.1%})  "
+        f"Q5 {c}/{c+dd} ({c/(c+dd):.1%})  "
+        f"RR {rr:.2f} ({lo:.2f}-{hi:.2f})  OR {a*dd/(b*c):.2f}"
+    )
+
+def format_pooled_line(strata, label):
+    result = pooled(strata, label)
+    return (
+        f"{label}: RR_MH {result['Mantel–Haenszel RR (95% CI)']}; "
+        f"Q={result['Heterogeneity Q']}, df={result['df']}, "
+        f"p={result['Heterogeneity p-value']}"
+    )
+
+st.set_page_config(page_title="Screening equity simulator", page_icon="📊", layout="wide")
+st.title("Screening Equity Simulator")
+st.warning(
+    "SIMULATED teaching data only (N = 1,200). These are not real patients. "
+    "All probabilities are assumptions. White British and Black British groups "
+    "are sampled 600:600 on purpose; this is not the population ratio."
+)
+st.caption("The fixed random seed makes this example reproducible. Results describe this simulated dataset only.")
+
+overview, analyses, data_tab, report_tab = st.tabs(
+    ["Overview", "Analyses", "Simulated data", "Original-style report"]
+)
+
+with overview:
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Simulated records", f"{len(df):,}")
+    col2.metric("White British records", int((df.Ethnicity == "White_British").sum()))
+    col3.metric("Black British records", int((df.Ethnicity == "Black_British").sum()))
+    st.subheader("Late-stage outcome by ethnicity")
+    ethnicity_summary = (
+        df.groupby("Ethnicity")["Late_Stage"]
+        .agg(Cases="sum", Total="count", Proportion="mean")
+        .reset_index()
+    )
+    st.dataframe(ethnicity_summary, hide_index=True, use_container_width=True)
+    st.caption("Proportions and comparisons are based on simulated observations and should not be interpreted as clinical evidence.")
+
+with analyses:
+    analysis_rows = [show("Crude", df)]
+    ethnicities = list(p_q1)
+    age_groups = list(F_AGE)
+    for ethnicity in ethnicities:
+        analysis_rows.append(show(ethnicity.replace("_", " "), df[df.Ethnicity == ethnicity]))
+    for ethnicity in ethnicities:
+        for age_group in age_groups:
+            subset = df[(df.Ethnicity == ethnicity) & (df.Age_Group == age_group)]
+            analysis_rows.append(show(f"{ethnicity.replace('_', ' ')}; age {age_group}", subset))
+    analysis_rows.append(show("Black African only", df[df.Black_Subgroup == "African"]))
+    st.subheader("Risk ratios by subgroup")
+    st.dataframe(pd.DataFrame(analysis_rows), hide_index=True, use_container_width=True)
+
+    pooled_rows = [
+        pooled([df[df.Ethnicity == ethnicity] for ethnicity in ethnicities], "Stratified by ethnicity"),
+        pooled([
+            df[(df.Ethnicity == ethnicity) & (df.Age_Group == age_group)]
+            for ethnicity in ethnicities for age_group in age_groups
+        ], "Stratified by ethnicity and age"),
+    ]
+    st.subheader("Pooled estimates and heterogeneity")
+    st.dataframe(pd.DataFrame(pooled_rows), hide_index=True, use_container_width=True)
+    st.caption("Risk ratios compare the simulated late-stage proportions for IMD quintile 1 versus quintile 5. Pooled estimates use the Mantel–Haenszel method.")
+
+    st.subheader("Late-stage outcomes by ethnicity and screening status")
+    screening_summary = (
+        df.groupby(["Ethnicity", "Screening_Status"])["Late_Stage"]
+        .agg(Cases="sum", Total="count", Proportion="mean")
+        .reset_index()
+    )
+    st.dataframe(screening_summary, hide_index=True, use_container_width=True)
+
+with data_tab:
+    st.subheader("Preview")
+    st.dataframe(df.head(25), hide_index=True, use_container_width=True)
+    st.download_button(
+        "Download all simulated records (CSV)",
+        data=df.to_csv(index=False).encode("utf-8"),
+        file_name="section3_interaction_all_SIMULATED.csv",
+        mime="text/csv",
+    )
+    download_columns = st.columns(len(p_q1))
+    for column, ethnicity in zip(download_columns, p_q1):
+        group_df = df[df.Ethnicity == ethnicity]
+        column.download_button(
+            f"Download {ethnicity.replace('_', ' ')} CSV",
+            data=group_df.to_csv(index=False).encode("utf-8"),
+            file_name=f"section3_interaction_{ethnicity.lower()}_SIMULATED.csv",
+            mime="text/csv",
+            key=f"download_{ethnicity}",
+        )
+
+with report_tab:
+    ethnicities = list(p_q1)
+    age_groups = list(F_AGE)
+    report_lines = [format_subgroup_line("Crude", df)]
+    for ethnicity in ethnicities:
+        report_lines.append(format_subgroup_line(ethnicity, df[df.Ethnicity == ethnicity]))
+    for ethnicity in ethnicities:
+        for age_group in age_groups:
+            subset = df[(df.Ethnicity == ethnicity) & (df.Age_Group == age_group)]
+            report_lines.append(format_subgroup_line(f"{ethnicity} {age_group}", subset))
+    report_lines.append(
+        format_pooled_line(
+            [df[df.Ethnicity == ethnicity] for ethnicity in ethnicities],
+            "By ethnicity",
+        )
+    )
+    report_lines.append(
+        format_pooled_line(
+            [
+                df[(df.Ethnicity == ethnicity) & (df.Age_Group == age_group)]
+                for ethnicity in ethnicities for age_group in age_groups
+            ],
+            "By ethnicity x age",
+        )
+    )
+    report_lines.append(
+        format_subgroup_line("Black African only", df[df.Black_Subgroup == "African"])
+    )
+    report_lines.append("")
+    report_lines.append(df.groupby("Ethnicity").Late_Stage.agg(["sum", "count", "mean"]).to_string())
+    report_lines.append("")
+    report_lines.append(
+        df.groupby(["Ethnicity", "Screening_Status"])
+        .Late_Stage.agg(["sum", "count", "mean"])
+        .to_string()
+    )
+    st.text("\n".join(report_lines))
